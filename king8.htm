@@ -1,0 +1,99 @@
+<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ملك الروابط</title><style>
+body{font-family:system-ui;background:#f7f3ea;color:#222;margin:0;padding:16px}
+h1{text-align:center;color:#065f46}button{display:block;width:100%;padding:14px;margin:8px 0;border:0;border-radius:12px;background:#fff;font-size:17px;text-align:right;box-shadow:0 1px 4px #0002}
+.note{background:#fff8e1;padding:12px;border-radius:12px;line-height:1.9}
+#bar{height:10px;background:#ddd;border-radius:6px;overflow:hidden}#fill{height:100%;width:0;background:#059669}
+footer{text-align:center;line-height:2;margin-top:24px;color:#555}
+</style></head><body>
+<h1>ملك الروابط</h1>
+<div class="note" id="msg">اضغط «جلب الأقسام» ليقرأ التطبيق فهرس الموقع مباشرة، ثم اختر قسمًا لتنزيل مواضيعه وحفظها في الهاتف لتعمل دون إنترنت.</div>
+<p><button onclick="loadIndex()">جلب الأقسام من الموقع</button></p>
+<div id="bar"><div id="fill"></div></div><p id="prog"></p>
+<p><input id="q" placeholder="ابحث في العناوين" style="width:100%;padding:13px;border-radius:12px;border:1px solid #ccc;font-size:17px" oninput="filterList()"></p><div id="list"></div><div id="view"></div>
+<footer>اعداد وتقديم الشيخ فضل زين الدين<br>جبل عامل<br>نسألكم الدعاء</footer>
+<script>
+const BASE='http://www.kingoflinks.net/';
+let db;const req=indexedDB.open('king',1);
+req.onupgradeneeded=e=>{db=e.target.result;db.createObjectStore('pages',{keyPath:'url'})};
+req.onsuccess=e=>db=e.target.result;
+function save(url,title,html){return new Promise(r=>{let t=db.transaction('pages','readwrite');t.objectStore('pages').put({url,title,html});t.oncomplete=r})}
+let cbs={},cbid=0;
+window.__cb=(id,ok,b64)=>{let c=cbs[id];delete cbs[id];if(!c)return;
+ if(ok){let bin=atob(b64);let buf=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)buf[i]=bin.charCodeAt(i);
+ c.res(new TextDecoder('windows-1256').decode(buf))}else c.rej(new Error(b64))};
+async function getPage(url){
+ if(window.Android&&Android.fetchPage){
+  return new Promise((res,rej)=>{let id=++cbid;cbs[id]={res,rej};Android.fetchPage(url,id)});
+ }
+ let res=await fetch('https://api.allorigins.win/raw?url='+encodeURIComponent(url));
+ let buf=await res.arrayBuffer();
+ return new TextDecoder('windows-1256').decode(buf);
+}
+let skipped=0,fileLinks=[];
+function isFile(u){return /\.(pdf|zip|rar|doc|docx|xls|xlsx|ppt|pptx|jpg|jpeg|png|gif|mp3|mp4|wav|exe)(\?|#|$)/i.test(u)}
+function parse(html,base){
+ let doc=new DOMParser().parseFromString(html,'text/html');
+ return [...doc.querySelectorAll('a')].map(a=>({t:a.textContent.trim(),u:new URL(a.getAttribute('href'),base).href})).filter(x=>x.t&&x.u.includes('kingoflinks')).filter(x=>{if(isFile(x.u)){skipped++;fileLinks.push(x);return false}return true});
+}
+async function loadIndex(){
+ msg.textContent='جار جلب الفهرس...';
+ try{
+  let html=await getPage(BASE+'index.htm');
+  let links=parse(html,BASE);
+  list.innerHTML='';
+  links.forEach(l=>{let b=document.createElement('button');b.textContent=l.t;b.onclick=()=>loadSection(l);list.appendChild(b)});
+  msg.textContent='وصلت الأقسام: '+links.length+'. اختر قسمًا.';
+ }catch(e){msg.textContent='تعذر الجلب من المتصفح. هذا متوقع إن منع الموقع القراءة من خارج صفحاته، وعندها تكون نسخة APK هي الحل لأنها تجلب دون هذا المنع.'}
+}
+async function loadSection(l){
+ skipped=0;fileLinks=[];
+ msg.textContent='جار جلب مواضيع: '+l.t;
+ try{
+  let html=await getPage(l.u);
+  let links=parse(html,l.u);
+  list.innerHTML='<button onclick="loadIndex()">رجوع إلى الأقسام</button>';
+  let all=document.createElement('button');all.textContent='تنزيل كل مواضيع هذا القسم وحفظها في الهاتف ('+links.length+')';
+  all.onclick=()=>downloadAll(links);list.appendChild(all);let ex=document.createElement('button');ex.textContent='تصدير نسخة احتياطية مما حفظ في الهاتف';ex.onclick=exportBackup;list.appendChild(ex);
+  links.forEach(x=>{let b=document.createElement('button');b.textContent=x.t;b.onclick=()=>showTopic(x);list.appendChild(b)});
+  msg.textContent='مواضيع هذا القسم: '+links.length+(skipped?'. وفيه '+skipped+' ملفًا سينزل بصيغته الصحيحة في التنزيلات.':'');
+  fileLinks.forEach(x=>{let b=document.createElement('button');b.textContent='ملف: '+x.t+' ('+decodeURIComponent(x.u.split('/').pop())+')';b.onclick=()=>downloadFile(x);list.appendChild(b)});
+ }catch(e){msg.textContent='تعذر جلب القسم من المتصفح، ونسخة APK تتجاوز هذا المنع.'}
+}
+function filterList(){let v=q.value.trim();[...list.querySelectorAll('button')].forEach(b=>b.style.display=b.textContent.includes(v)?'':'none')}
+function saved(url){return new Promise(r=>{let t=db.transaction('pages').objectStore('pages').get(url);t.onsuccess=()=>r(!!t.result);t.onerror=()=>r(false)})}
+async function exportBackup(){
+ let all=await new Promise(r=>{let t=db.transaction('pages').objectStore('pages').getAll();t.onsuccess=()=>r(t.result)});
+ let bad=all.filter(x=>isFile(x.url));all=all.filter(x=>!isFile(x.url));
+ for(let b of bad)await new Promise(r=>{let t=db.transaction('pages','readwrite');t.objectStore('pages').delete(b.url);t.oncomplete=r});
+ if(bad.length)msg.textContent='حذفت من الحفظ '+bad.length+' ملفًا مضروبًا قبل التصدير.';
+ let blob=new Blob([JSON.stringify(all)],{type:'application/json'});
+ let data=JSON.stringify(all);
+ if(window.Android&&Android.saveFile){Android.saveFile('king-backup.json',data)}
+ else{let a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='king-backup.json';a.click()}
+ msg.textContent='صدرت نسخة احتياطية فيها '+all.length+' صفحة محفوظة.';
+}
+function downloadFile(x){
+ let name=decodeURIComponent(x.u.split('/').pop().split('?')[0]);
+ if(window.Android&&Android.downloadFile){Android.downloadFile(x.u,name);msg.textContent='جار تنزيل الملف بصيغته الصحيحة: '+name}
+ else window.open(x.u,'_blank');
+}
+async function downloadAll(links){
+ for(let i=0;i<links.length;i++){
+  try{if(!(await saved(links[i].u))){let html=await getPage(links[i].u);await save(links[i].u,links[i].t,html)}}catch(e){}
+  fill.style.width=((i+1)/links.length*100)+'%';
+  prog.textContent='نزل '+(i+1)+' من '+links.length;
+ }
+ for(let f of fileLinks)downloadFile(f);
+ msg.textContent='اكتمل تنزيل مواضيع القسم وحفظها في الهاتف'+(fileLinks.length?'، وبدأ تنزيل '+fileLinks.length+' ملفًا بصيغته الصحيحة في التنزيلات.':'.');
+}
+async function showTopic(x){
+ try{let html=await getPage(x.u);await save(x.u,x.t,html);
+  let doc=new DOMParser().parseFromString(html,'text/html');
+  let txt=doc.body.innerText.replace(/[ \t]+/g,' ').replace(/\n\s*\n+/g,'\n').split('\n').map(s=>s.trim()).filter(Boolean).join('\n');
+ txt=txt.replace(/\s+([،.:؛؟!])/g,'$1').replace(/\(\s+/g,'(').replace(/\s+\)/g,')');
+ view.innerHTML='<div class="note" style="line-height:2.2;font-size:19px;text-align:justify"><h3>'+x.t+'</h3>'+txt.replace(/\n/g,'<br>')+'</div>';
+  view.scrollIntoView();
+ }catch(e){msg.textContent='تعذر فتح الموضوع من المتصفح.'}
+}
+</script></body></html>
